@@ -33,6 +33,8 @@ check("the outgoing and incoming pages rotate through opposite edges", /rotateY\
 check("page turn has a reduced motion and unsupported-browser fallback", /prefers-reduced-motion: reduce/.test(login) && /typeof page\.animate !== "function"/.test(login) && /catch \{\s*return;/.test(login));
 check("the switching links preserve the intended redirect", /href=\{nextPath \? `\/login\?tab=register/.test(login) && /href=\{nextPath \? `\/login\?next=/.test(login));
 check("a failed or unfinished animation cannot trap navigation", /catch \{\s*return;/.test(login) && /setTimeout\(finish, 700\)/.test(login) && /router\.push\(href\)/.test(login));
+check("outgoing card remains turned away until new content is ready", /fill:\s*"forwards"/.test(login) && /useLayoutEffect\(\(\) => \{[\s\S]*?transitionRef\.current\?\.\(\)/.test(login));
+check("a stalled route cannot leave the card inert", /setTimeout\(release, 5000\)/.test(login) && /clearTimeout\(navigationTimer\)/.test(login));
 check("the outgoing card is inert only during the flip", /page\.inert = true/.test(login) && /page\.inert = false/.test(login));
 check("turn animation and motion listener are cleaned up", /removeEventListener\?\.\("change", stopForReducedMotion\)/.test(login) && /animation\.cancel\(\)/.test(login));
 

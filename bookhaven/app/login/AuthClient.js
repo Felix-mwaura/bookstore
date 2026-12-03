@@ -3,7 +3,7 @@ MIT License, Copyright (c) SelfMadeSystem (SelfMadeSystem) */
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { supabase } from "../lib/supabase";
@@ -469,7 +469,7 @@ export default function AuthPage({ mode, tab, nextPath }) {
           { transform: "perspective(800px) rotateY(0deg)" },
           { transform: "perspective(800px) rotateY(90deg)" },
         ],
-        { duration: 500, easing: "linear" }
+        { duration: 500, easing: "linear", fill: "forwards" }
       );
     } catch {
       return; // Link navigation works even if animation is unavailable.
@@ -477,23 +477,35 @@ export default function AuthPage({ mode, tab, nextPath }) {
     event.preventDefault();
     page.inert = true;
     let timer;
+    let navigationTimer;
+    let navigating = false;
+    const release = () => {
+      clearTimeout(timer);
+      clearTimeout(navigationTimer);
+      motion?.removeEventListener?.("change", stopForReducedMotion);
+      page.inert = false;
+      animation.cancel();
+      if (transitionRef.current === release) transitionRef.current = null;
+    };
     const finish = () => {
-      if (!transitionRef.current) return;
+      if (transitionRef.current !== release || navigating) return;
+      navigating = true;
       clearTimeout(timer);
-      motion?.removeEventListener?.("change", stopForReducedMotion);
-      page.inert = false;
-      transitionRef.current = null;
-      animation.cancel();
+      // Keep the old card edge-on while the next route is loading.
+      // If the animation is broken, release it and navigate normally.
+      try { animation.finish(); } catch { release(); router.push(href); return; }
       router.push(href);
+      // A stalled navigation must never leave the form inert indefinitely.
+      if (transitionRef.current === release) navigationTimer = setTimeout(release, 5000);
     };
-    const stopForReducedMotion = () => { if (motion?.matches) finish(); };
+    const stopForReducedMotion = () => {
+      if (!motion?.matches) return;
+      const shouldNavigate = !navigating;
+      release();
+      if (shouldNavigate) router.push(href);
+    };
     motion?.addEventListener?.("change", stopForReducedMotion);
-    transitionRef.current = () => {
-      clearTimeout(timer);
-      motion?.removeEventListener?.("change", stopForReducedMotion);
-      page.inert = false;
-      animation.cancel();
-    };
+    transitionRef.current = release;
     animation.onfinish = finish;
     // Fallback in case the animation never fires its completion event.
     timer = setTimeout(finish, 700);
@@ -511,11 +523,14 @@ export default function AuthPage({ mode, tab, nextPath }) {
     };
   }, []);
 
-  // Also handles browser Back/Forward, which doesn't use the links above.
-  useEffect(() => {
+  // Release the outgoing card and start the new one before the browser paints
+  // the route's new content. Also handles browser Back/Forward.
+  useLayoutEffect(() => {
     const previous = previousTab.current;
     previousTab.current = { isRegister, mode };
     const page = pageRef.current;
+    if (previous.isRegister === isRegister && previous.mode === mode) return;
+    transitionRef.current?.();
     if (previous.isRegister === isRegister || previous.mode === "reset" || mode === "reset") return;
     headingRef.current?.focus({ preventScroll: true });
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
