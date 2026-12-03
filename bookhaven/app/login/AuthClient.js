@@ -1,7 +1,9 @@
+/* From Uiverse.io by SelfMadeSystem - https://uiverse.io/SelfMadeSystem/pretty-snake-70
+MIT License, Copyright (c) SelfMadeSystem (SelfMadeSystem) */
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { supabase } from "../lib/supabase";
@@ -173,7 +175,7 @@ function friendlyAuthError(error) {
 
 /* ── forms ────────────────────────────────────────────── */
 
-function SignInForm({ nextPath, onSignedIn }) {
+function SignInForm({ nextPath, onSignedIn, onTurn }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState({});
@@ -260,7 +262,7 @@ function SignInForm({ nextPath, onSignedIn }) {
 
       <p className="text-center text-sm text-muted">
         New to Book Haven?{" "}
-        <Link href={nextPath ? `/login?tab=register&next=${encodeURIComponent(nextPath)}` : "/login?tab=register"} className="font-semibold text-sienna underline underline-offset-2">
+        <Link onNavigate={(event) => onTurn(event, nextPath ? `/login?tab=register&next=${encodeURIComponent(nextPath)}` : "/login?tab=register")} href={nextPath ? `/login?tab=register&next=${encodeURIComponent(nextPath)}` : "/login?tab=register"} className="font-semibold text-sienna underline underline-offset-2">
           Create an account
         </Link>
       </p>
@@ -268,7 +270,7 @@ function SignInForm({ nextPath, onSignedIn }) {
   );
 }
 
-function RegisterForm({ nextPath, onSignedUp }) {
+function RegisterForm({ nextPath, onSignedUp, onTurn }) {
   const [form, setForm] = useState({ fullName: "", email: "", password: "", confirm: "" });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -370,7 +372,7 @@ function RegisterForm({ nextPath, onSignedUp }) {
 
       <p className="text-center text-sm text-muted">
         Already have an account?{" "}
-        <Link href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"} className="font-semibold text-sienna underline underline-offset-2">
+        <Link onNavigate={(event) => onTurn(event, nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login")} href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"} className="font-semibold text-sienna underline underline-offset-2">
           Log in
         </Link>
       </p>
@@ -447,30 +449,104 @@ export default function AuthPage({ mode, tab, nextPath }) {
   const [resendBusy, setResendBusy] = useState(false);
   const freshSignIn = useRef(false);
   const pageRef = useRef(null);
+  const headingRef = useRef(null);
   const previousTab = useRef({ isRegister, mode });
 
-  // Only a sign-in/sign-up switch turns a page. Navigation and form access
-  // never wait for an animation; unsupported or reduced-motion browsers
-  // simply show the new form immediately.
+  const transitionRef = useRef(null);
+
+  // A real link remains the fallback. For ordinary client-side navigation,
+  // turn the current card away first; the new card turns in after routing.
+  // Neither authentication nor password reset waits for this effect.
+  const onTurn = (event, href) => {
+    const page = pageRef.current;
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (transitionRef.current) { event.preventDefault(); return; }
+    if (!page || typeof page.animate !== "function" || motion?.matches) return;
+    let animation;
+    try {
+      animation = page.animate(
+        [
+          { transform: "perspective(800px) rotateY(0deg)" },
+          { transform: "perspective(800px) rotateY(90deg)" },
+        ],
+        { duration: 500, easing: "linear", fill: "forwards" }
+      );
+    } catch {
+      return; // Link navigation works even if animation is unavailable.
+    }
+    event.preventDefault();
+    page.inert = true;
+    let timer;
+    let navigationTimer;
+    let navigating = false;
+    const release = () => {
+      clearTimeout(timer);
+      clearTimeout(navigationTimer);
+      motion?.removeEventListener?.("change", stopForReducedMotion);
+      page.inert = false;
+      animation.cancel();
+      if (transitionRef.current === release) transitionRef.current = null;
+    };
+    const finish = () => {
+      if (transitionRef.current !== release || navigating) return;
+      navigating = true;
+      clearTimeout(timer);
+      // Keep the old card edge-on while the next route is loading.
+      // If the animation is broken, release it and navigate normally.
+      try { animation.finish(); } catch { release(); router.push(href); return; }
+      router.push(href);
+      // A stalled navigation must never leave the form inert indefinitely.
+      if (transitionRef.current === release) navigationTimer = setTimeout(release, 5000);
+    };
+    const stopForReducedMotion = () => {
+      if (!motion?.matches) return;
+      const shouldNavigate = !navigating;
+      release();
+      if (shouldNavigate) router.push(href);
+    };
+    motion?.addEventListener?.("change", stopForReducedMotion);
+    transitionRef.current = release;
+    animation.onfinish = finish;
+    // Fallback in case the animation never fires its completion event.
+    timer = setTimeout(finish, 700);
+  };
+
   useEffect(() => {
+    const cancel = () => {
+      transitionRef.current?.();
+      transitionRef.current = null;
+    };
+    window.addEventListener("popstate", cancel);
+    return () => {
+      window.removeEventListener("popstate", cancel);
+      cancel();
+    };
+  }, []);
+
+  // Release the outgoing card and start the new one before the browser paints
+  // the route's new content. Also handles browser Back/Forward.
+  useLayoutEffect(() => {
     const previous = previousTab.current;
     previousTab.current = { isRegister, mode };
     const page = pageRef.current;
+    if (previous.isRegister === isRegister && previous.mode === mode) return;
+    transitionRef.current?.();
+    if (previous.isRegister === isRegister || previous.mode === "reset" || mode === "reset") return;
+    headingRef.current?.focus({ preventScroll: true });
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (previous.isRegister === isRegister || previous.mode === "reset" || mode === "reset" ||
-        !page || typeof page.animate !== "function" || motion?.matches) return;
+    if (!page || typeof page.animate !== "function" || motion?.matches) return;
 
     let animation;
     try {
       animation = page.animate(
         [
-          { transform: `perspective(1200px) rotateY(${isRegister ? -7 : 7}deg)`, opacity: 0.88 },
-          { transform: "perspective(1200px) rotateY(0deg)", opacity: 1 },
+          { transform: "perspective(800px) rotateY(-90deg)" },
+          { transform: "perspective(800px) rotateY(0deg)" },
         ],
-        { duration: 1000, easing: "ease-out" }
+        { duration: 500, easing: "linear" }
       );
     } catch {
-      return; // Unsupported animation: the form is already visible and usable.
+      return; // Unsupported animation: the form remains visible and usable.
     }
     const stopForReducedMotion = () => { if (motion?.matches) animation.cancel(); };
     motion?.addEventListener?.("change", stopForReducedMotion);
@@ -543,14 +619,14 @@ export default function AuthPage({ mode, tab, nextPath }) {
             {mode === "reset" ? null : isRegister ? (
               <>
                 Already have an account?{" "}
-                <Link href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"} className="font-semibold text-navy underline-offset-4 hover:text-sienna hover:underline">
+                <Link onNavigate={(event) => onTurn(event, nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login")} href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"} className="font-semibold text-navy underline-offset-4 hover:text-sienna hover:underline">
                   Log in
                 </Link>
               </>
             ) : (
               <>
                 New to Book Haven?{" "}
-                <Link href={nextPath ? `/login?tab=register&next=${encodeURIComponent(nextPath)}` : "/login?tab=register"} className="font-semibold text-navy underline-offset-4 hover:text-sienna hover:underline">
+                <Link onNavigate={(event) => onTurn(event, nextPath ? `/login?tab=register&next=${encodeURIComponent(nextPath)}` : "/login?tab=register")} href={nextPath ? `/login?tab=register&next=${encodeURIComponent(nextPath)}` : "/login?tab=register"} className="font-semibold text-navy underline-offset-4 hover:text-sienna hover:underline">
                   Create an account
                 </Link>
               </>
@@ -562,9 +638,9 @@ export default function AuthPage({ mode, tab, nextPath }) {
       <main className="mx-auto w-full max-w-[600px] px-4 pb-10 sm:px-8 sm:pb-14">
         <section aria-label="Account access">
           <FloatingPages>
-            <div className="rounded-[26px] border border-line/70 bg-white p-5 shadow-[0_18px_48px_rgba(27,42,74,0.07)] sm:p-7">
-              <div ref={pageRef}>
-                <h1 className="font-playfair text-[25px] font-semibold leading-tight text-navy sm:text-[27px]">
+            <div ref={pageRef} className="rounded-[26px] border border-line/70 bg-white p-5 shadow-[0_18px_48px_rgba(27,42,74,0.07)] sm:p-7">
+              <div>
+                <h1 ref={headingRef} tabIndex={-1} className="font-playfair text-[25px] font-semibold leading-tight text-navy sm:text-[27px]">
                   {cardTitle}
                 </h1>
                 <p className="mt-1.5 mb-6 text-sm text-muted">{cardSubtitle}</p>
@@ -598,13 +674,14 @@ export default function AuthPage({ mode, tab, nextPath }) {
                 ) : isRegister ? (
                   <RegisterForm
                     nextPath={nextPath}
+                    onTurn={onTurn}
                     onSignedUp={(account, email) => {
                       if (account) finishSignIn(account);
                       else setPendingEmail(email);
                     }}
                   />
                 ) : (
-                  <SignInForm nextPath={nextPath} onSignedIn={finishSignIn} />
+                  <SignInForm nextPath={nextPath} onSignedIn={finishSignIn} onTurn={onTurn} />
                 )}
               </div>
             </div>

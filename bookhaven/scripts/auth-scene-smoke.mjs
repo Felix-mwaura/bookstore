@@ -28,9 +28,14 @@ check("scene reserves normal-flow space above and below the card", /\.scene\s*\{
 check("decorations stay within the scene width", /\.decoration\s*\{[^}]*overflow:\s*hidden/.test(css));
 check("reduced motion stops each decorative animation", /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.item\s*\{[^}]*animation:\s*none/.test(css));
 check("the page turn only runs between sign-in and registration", /previous\.isRegister === isRegister/.test(login) && /previous\.mode === "reset"/.test(login) && /mode === "reset"/.test(login));
-check("the page turn lasts about one second", /duration:\s*1000\b/.test(login));
+check("the two halves of the page turn last one second in total", (login.match(/duration:\s*500\b/g) || []).length === 2);
+check("the outgoing and incoming pages rotate through opposite edges", /rotateY\(90deg\)/.test(login) && /rotateY\(-90deg\)/.test(login));
 check("page turn has a reduced motion and unsupported-browser fallback", /prefers-reduced-motion: reduce/.test(login) && /typeof page\.animate !== "function"/.test(login) && /catch \{\s*return;/.test(login));
-check("turning a page never delays or replaces navigation", /<Link href=\{nextPath \? `\/login\?tab=register/.test(login) && !/await page\.animate/.test(login));
+check("the switching links preserve the intended redirect", /href=\{nextPath \? `\/login\?tab=register/.test(login) && /href=\{nextPath \? `\/login\?next=/.test(login));
+check("a failed or unfinished animation cannot trap navigation", /catch \{\s*return;/.test(login) && /setTimeout\(finish, 700\)/.test(login) && /router\.push\(href\)/.test(login));
+check("outgoing card remains turned away until new content is ready", /fill:\s*"forwards"/.test(login) && /useLayoutEffect\(\(\) => \{[\s\S]*?transitionRef\.current\?\.\(\)/.test(login));
+check("a stalled route cannot leave the card inert", /setTimeout\(release, 5000\)/.test(login) && /clearTimeout\(navigationTimer\)/.test(login));
+check("the outgoing card is inert only during the flip", /page\.inert = true/.test(login) && /page\.inert = false/.test(login));
 check("turn animation and motion listener are cleaned up", /removeEventListener\?\.\("change", stopForReducedMotion\)/.test(login) && /animation\.cancel\(\)/.test(login));
 
 if (failures) process.exitCode = 1;
